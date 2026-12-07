@@ -1,3 +1,7 @@
+import { timingSafeEqual } from "node:crypto";
+import {
+    RESERVATION_SECONDS, StockUnavailable, releaseExpiredStock, releaseStock, reserveStock
+} from "../services/stock-reservations.service.js";
 import mongoose from "mongoose";
 import { getRazorpayConfig, isRazorpayOrderId, razorpayClient } from "../services/razorpay.service.js";
 import orderModel from "../model/order.model.js";
@@ -14,6 +18,10 @@ export const createPaymentOrder = async (req, res) => {
         const config = getRazorpayConfig();
         if (!config) {
             return res.status(503).json({ message: "Payments are temporarily unavailable" });
+        }
+        if (config.mode === "live" && (process.env.LIVE_CHECKOUT_ENABLED !== "true" ||
+            !process.env.RAZORPAY_WEBHOOK_SECRET?.trim() || !process.env.SHIPROCKET_PICKUP_PINCODE?.trim())) {
+            return res.status(503).json({ message: "Checkout is temporarily unavailable" });
         }
         const customer = req.customer;
         const { shippingAddress, expectedTotalPaise } = req.body ?? {};
@@ -36,6 +44,10 @@ export const createPaymentOrder = async (req, res) => {
             });
         }
 
+        if (typeof pincode !== "string" || !/^[1-9][0-9]{5}$/.test(pincode.trim())) {
+            return res.status(400).json({ message: "Enter a valid delivery pincode." });
+        }
+
         // 2. Load User Cart and check if empty
         if (!customer.cart || customer.cart.length === 0) {
             return res.status(400).json({
@@ -43,6 +55,8 @@ export const createPaymentOrder = async (req, res) => {
                 message: "Cart is empty. Cannot create an order with an empty cart."
             });
         }
+
+        await releaseExpiredStock();
 
         // 3. Load latest product data, verify existence & stock, build snapshot
         const orderItems = [];
@@ -106,6 +120,19 @@ export const createPaymentOrder = async (req, res) => {
             });
         }
 
+        const units = orderItems.reduce((sum, item) => sum + item.quantity, 0);
+        const delivery = await checkPincodeServiceability({
+            deliveryPincode: pincode,
+            weight: Math.max(0.4, Number((units * 0.35 + 0.1).toFixed(2))),
+            allowSimulation: config.mode === "test"
+        });
+        if (!delivery.success || (config.mode === "live" && delivery.mode !== "live")) {
+            return res.status(503).json({ message: "Delivery could not be checked. Please try again." });
+        }
+        if (!delivery.serviceable) {
+            return res.status(422).json({ message: "Delivery is unavailable for this pincode." });
+        }
+
         // Create the pending order with the pricing that will be charged.
         const newOrder = new orderModel({
             user: customer._id,
@@ -116,15 +143,19 @@ export const createPaymentOrder = async (req, res) => {
                 addressLine1,
                 city,
                 state,
-                pincode
+                pincode: pincode.trim()
             },
             itemSubtotal: subtotalPaise / 100,
             deliveryFee: deliveryFeePaise / 100,
             totalAmount: amountInPaise / 100,
             paymentMode: config.mode,
             paymentStatus: "PENDING",
-            status: "PENDING_PAYMENT"
+            status: "PENDING_PAYMENT",
+            reservationStatus: "HELD",
+            reservationExpiresAt: new Date(Date.now() + RESERVATION_SECONDS * 1000)
         });
+
+        await reserveStock(newOrder);
 
         let gatewayOrder;
         try {
@@ -135,28 +166,37 @@ export const createPaymentOrder = async (req, res) => {
             });
         } catch (error) {
             console.error("Razorpay order creation failed", error.name, error.statusCode ?? "");
+            await releaseStock(newOrder._id);
             return res.status(502).json({ message: "Could not start payment. Please try again." });
         }
         if (!isRazorpayOrderId(gatewayOrder?.id) ||
             gatewayOrder.amount !== amountInPaise || gatewayOrder.currency !== "INR") {
+            await releaseStock(newOrder._id);
             return res.status(502).json({ message: "Payment provider returned unexpected order details" });
         }
 
-        newOrder.razorpayOrderId = gatewayOrder.id;
-        await newOrder.save();
+        const readyOrder = await orderModel.findOneAndUpdate({
+            _id: newOrder._id, reservationStatus: "HELD", reservationExpiresAt: { $gt: new Date() }
+        }, { $set: { razorpayOrderId: gatewayOrder.id } }, { returnDocument: "after" });
+        if (!readyOrder) {
+            return res.status(409).json({ message: "Your checkout expired. Start checkout again." });
+        }
 
         // 6. Return checkout data
         return res.status(201).json({
             success: true,
             message: "Payment order created successfully",
-            order: newOrder,
-            razorpayOrderId: newOrder.razorpayOrderId,
+            order: readyOrder,
+            razorpayOrderId: gatewayOrder.id,
             amount: amountInPaise,
             currency: "INR",
             key: config.keyId
         });
 
     } catch (error) {
+        if (error instanceof StockUnavailable) {
+            return res.status(409).json({ message: error.message });
+        }
         console.error("Error in createPaymentOrder:", error);
         return res.status(500).json({
             success: false,
@@ -235,7 +275,10 @@ export const checkDeliveryServiceability = async (req, res) => {
             });
         }
 
-        const result = await checkPincodeServiceability({ deliveryPincode: pincode });
+        const result = await checkPincodeServiceability({
+            deliveryPincode: pincode,
+            allowSimulation: getRazorpayConfig()?.mode === "test"
+        });
         return res.status(200).json(result);
     } catch (error) {
         return res.status(500).json({
@@ -277,6 +320,9 @@ export const getOrderTracking = async (req, res) => {
             shiprocketOrderId: order.shiprocket?.orderId
         });
 
+        if (!tracking.success) {
+            return res.status(503).json({ message: "Live tracking is temporarily unavailable" });
+        }
         return res.status(200).json({
             success: true,
             orderId: order._id,
@@ -307,6 +353,7 @@ const dispatchShipment = async (id, customer) => {
         paymentMode: "live",
         paymentVerifiedAt: { $type: "date" },
         fulfillmentHold: null,
+        refundedAmount: { $in: [null, 0] },
         $or: unsent,
         dispatchStartedAt: null
     }, { $set: { dispatchStartedAt: new Date() } });
@@ -366,41 +413,37 @@ export const dispatchOrderToShiprocket = async (req, res) => {
     }
 };
 
-// 8. Shiprocket Webhook (POST /orders/shiprocket/webhook)
+// Shiprocket sends the configured security token as x-api-key.
 export const handleShiprocketWebhook = async (req, res) => {
+    const secret = process.env.SHIPROCKET_WEBHOOK_SECRET?.trim();
+    if (!secret) return res.sendStatus(503);
+    const provided = Buffer.from(req.get("x-api-key") ?? "");
+    const expected = Buffer.from(secret);
+    if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
+        return res.sendStatus(401);
+    }
+
+    const { awb, current_status: currentStatus, order_id: orderId } = req.body ?? {};
+    if (typeof currentStatus !== "string" ||
+        (!["string", "number"].includes(typeof awb) && !["string", "number"].includes(typeof orderId))) {
+        return res.sendStatus(400);
+    }
+    const shipment = awb ? { "shiprocket.awbCode": String(awb) }
+        : { "shiprocket.orderId": String(orderId) };
+    const status = currentStatus.trim().toUpperCase();
+    const inTransit = ["IN TRANSIT", "OUT FOR DELIVERY", "PICKED UP"].includes(status);
+    if (!inTransit && status !== "DELIVERED") return res.sendStatus(200);
+    const allowed = ["PLACED", "CONFIRMED", "PROCESSING", "SHIPPED"];
     try {
-        const payload = req.body;
-        const { awb, current_status, order_id } = payload || {};
-
-        if (awb || order_id) {
-            const query = awb
-                ? { "shiprocket.awbCode": awb }
-                : { "shiprocket.orderId": String(order_id) };
-
-            const order = await orderModel.findOne(query);
-            if (order) {
-                if (!order.shiprocket) order.shiprocket = {};
-                if (current_status) {
-                    order.shiprocket.status = current_status;
-                    const statusUpper = current_status.toUpperCase();
-                    if (statusUpper.includes("DELIVERED")) {
-                        order.status = "DELIVERED";
-                    } else if (
-                        statusUpper.includes("IN TRANSIT") ||
-                        statusUpper.includes("OUT FOR DELIVERY") ||
-                        statusUpper.includes("PICKED UP")
-                    ) {
-                        order.status = "SHIPPED";
-                    }
-                    await order.save();
-                }
+        await orderModel.updateOne({ ...shipment, status: { $in: allowed } }, {
+            $set: {
+                status: status === "DELIVERED" ? "DELIVERED" : "SHIPPED",
+                "shiprocket.status": status
             }
-        }
-
-        return res.status(200).json({ success: true, message: "Webhook processed" });
+        });
+        return res.sendStatus(200);
     } catch (error) {
-        console.error("Shiprocket webhook error:", error);
-        return res.status(200).json({ success: true, message: "Webhook acknowledged" });
+        console.error("Shiprocket webhook processing failed:", error.message);
+        return res.sendStatus(503);
     }
 };
-

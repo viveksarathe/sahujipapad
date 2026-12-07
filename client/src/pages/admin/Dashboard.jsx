@@ -19,7 +19,7 @@ export default function Dashboard() {
   }, []);
 
   const cards = data && [
-    ["Total revenue", money(data.stats.totalRevenue), "Paid orders excluding cancellations"],
+    ["Total revenue", money(data.stats.totalRevenue), "Captured payments less verified refunds"],
     ["Total orders", data.stats.totalOrders, `${data.stats.completedOrders} delivered · ${data.stats.pendingOrders} pending`],
     ["Products in catalogue", data.stats.products],
     ["Low stock alerts", data.stats.lowStockProducts, `${data.stats.lowStockMax} units or fewer`]

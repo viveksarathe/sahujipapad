@@ -29,6 +29,10 @@ services:
         sync: false
       - key: CLOUDINARY_API_SECRET
         sync: false
+      - key: LIVE_CHECKOUT_ENABLED
+        sync: false
+      - key: SHIPROCKET_WEBHOOK_SECRET
+        sync: false
       - key: SHIPROCKET_EMAIL
         sync: false
       - key: SHIPROCKET_PASSWORD

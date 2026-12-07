@@ -170,7 +170,7 @@ const OrderSuccess = () => {
         <div className="bg-[#FFFCF5] rounded-2xl border border-[#E7E0D2] shadow-xs p-6 sm:p-10 text-center mb-8 overflow-hidden relative">
           <div className="h-1 bg-gradient-to-r from-[#173B24] via-[#F3C43D] to-[#173B24] absolute top-0 left-0 right-0"></div>
 
-          {isSuccessRoute && order.paymentStatus === "PAID" && !order.fulfillmentHold ? (
+          {isSuccessRoute && order.paymentStatus === "PAID" && !order.fulfillmentHold && !order.refundedAmount ? (
             <>
               <div className="w-16 h-16 bg-[#173B24] text-[#F3C43D] rounded-full flex items-center justify-center mx-auto mb-4 shadow-sm">
                 <CheckCircle2 size={36} />
@@ -204,12 +204,19 @@ const OrderSuccess = () => {
 
           {order.paymentStatus !== "PAID" && (
             <div className="mt-4 text-sm" role="status">
-              <p>Payment has not been confirmed. If you already paid, check the status before trying again.</p>
+              <p>{order.reservationStatus === "RELEASED"
+                ? "The stock reservation ended. If you already paid, check the status before starting another checkout."
+                : "Payment has not been confirmed. If you already paid, check the status before trying again."}</p>
               <button type="button" className="mt-2 font-semibold underline"
                 onClick={() => setRefreshCount(count => count + 1)}>Refresh payment status</button>
             </div>
           )}
-          {order.fulfillmentHold && (
+          {order.refundedAmount > 0 && (
+            <p className="mt-4 text-sm" role="status">
+              Razorpay refund confirmed for ₹{order.refundedAmount.toLocaleString("en-IN")}.
+            </p>
+          )}
+          {order.fulfillmentHold && !order.refundedAmount && (
             <p className="mt-4 text-sm" role="status">Payment received. This order is awaiting stock review.</p>
           )}
 
@@ -290,7 +297,7 @@ const OrderSuccess = () => {
                 <div className="flex items-center gap-2">
                   <h2 className="font-serif text-lg font-bold text-[#173B24]">Shiprocket Express Delivery</h2>
                   <span className="text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
-                    {trackingData?.currentStatus || order.shiprocket?.status || "In Transit"}
+                    {trackingData?.currentStatus || order.shiprocket?.status || "Awaiting courier update"}
                   </span>
                 </div>
                 <p className="text-xs text-[#737D8C] mt-0.5">

@@ -172,7 +172,8 @@ const Orders = () => {
 
                 <div className="flex flex-col items-end gap-1.5">
                   <span className={`text-[11px] font-bold px-3 py-1.5 rounded-full border ${statusCfg.color}`}>
-                    {statusCfg.label}
+                    {order.reservationStatus === "RELEASED" && order.status === "PENDING_PAYMENT"
+                      ? "Checkout expired" : statusCfg.label}
                   </span>
                   {order.shiprocket?.status && (
                     <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">

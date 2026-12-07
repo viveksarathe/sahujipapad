@@ -91,6 +91,10 @@ const orderSchema = new mongoose.Schema(
     paymentMode: { type: String, enum: ["test", "live"] },
     paymentVerifiedAt: Date,
     fulfillmentHold: String,
+    reservationStatus: { type: String, enum: ["HELD", "RELEASED", "CONSUMED"] },
+    reservationExpiresAt: Date,
+    refundedAmount: Number,
+    refundCheckedAt: Date,
 
     courierNotes: { type: String, maxlength: 1000 },
     dispatchStartedAt: { type: Date, select: false },
@@ -110,6 +114,7 @@ const orderSchema = new mongoose.Schema(
 );
 
 orderSchema.index({ razorpayOrderId: 1 });
+orderSchema.index({ reservationStatus: 1, paymentStatus: 1, reservationExpiresAt: 1 });
 
 const orderModel = mongoose.model("order", orderSchema);
 
