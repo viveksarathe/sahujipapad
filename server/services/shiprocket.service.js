@@ -68,7 +68,8 @@ export const checkPincodeServiceability = async ({
     deliveryPincode,
     pickupPincode = process.env.SHIPROCKET_PICKUP_PINCODE || "452001",
     weight = 0.5,
-    cod = 0
+    cod = 0,
+    allowSimulation = false
 }) => {
     const cleanDelivery = String(deliveryPincode).trim();
     const cleanPickup = String(pickupPincode).trim();
@@ -124,7 +125,7 @@ export const checkPincodeServiceability = async ({
                     estimatedDays: couriers[0]?.estimatedDays || "2-4",
                     message: `Delivery available to ${cleanDelivery} via ${couriers[0]?.name || "Shiprocket Express"}`
                 };
-            } else {
+            } else if (response.ok) {
                 return {
                     success: true,
                     serviceable: false,
@@ -139,7 +140,8 @@ export const checkPincodeServiceability = async ({
     }
 
     // SIMULATION FALLBACK (When Shiprocket credentials are not provided or dev sandbox)
-    return getSimulatedServiceability(cleanDelivery);
+    if (allowSimulation) return getSimulatedServiceability(cleanDelivery);
+    return { success: false, serviceable: false, message: "Delivery check temporarily unavailable." };
 };
 
 /**
@@ -163,7 +165,7 @@ export const createShiprocketOrder = async (order, customer) => {
     }));
 
     // Estimate package weight: approx 350g per papad pack + packaging carton
-    const totalWeightKg = Math.max(0.4, Number((order.items?.length * 0.35 + 0.1).toFixed(2)));
+    const totalWeightKg = Math.max(0.4, Number(((order.items ?? []).reduce((units, item) => units + item.quantity, 0) * 0.35 + 0.1).toFixed(2)));
 
     const payload = {
         order_id: String(order._id),
@@ -323,8 +325,7 @@ export const trackShipment = async ({ awbCode, orderId, shiprocketOrderId }) => 
         }
     }
 
-    // SIMULATION TRACKING: Realistic live updates based on order creation time
-    return getSimulatedTracking({ awbCode, orderId });
+    return { success: false, message: "Live tracking is temporarily unavailable." };
 };
 
 // ============================================================================
@@ -384,54 +385,5 @@ function getSimulatedOrderCreation(order) {
         etd: "2-3 business days",
         trackingUrl: `https://shiprocket.co/tracking/${awbCode}`,
         message: "Order registered on Shiprocket logistics network with AWB assigned"
-    };
-}
-
-function getSimulatedTracking({ awbCode, orderId }) {
-    const effectiveAwb = awbCode || `SR-AWB-DEL-482019`;
-
-    const now = new Date();
-    const dateStr = (offsetHours) => {
-        const d = new Date(now.getTime() - offsetHours * 3600 * 1000);
-        return d.toLocaleString("en-IN", {
-            day: "numeric",
-            month: "short",
-            hour: "2-digit",
-            minute: "2-digit"
-        });
-    };
-
-    return {
-        success: true,
-        mode: "simulated",
-        awbCode: effectiveAwb,
-        courierName: "Delhivery Surface (via Shiprocket)",
-        currentStatus: "In Transit",
-        etd: "Within 2-3 Business Days",
-        origin: "Indore Central Hub, MP",
-        destination: "Customer Destination Hub",
-        trackingUrl: `https://shiprocket.co/tracking/${effectiveAwb}`,
-        activities: [
-            {
-                activity: "Package sorted & dispatched from regional fulfillment center",
-                location: "Indore Central Hub, MP",
-                date: dateStr(4)
-            },
-            {
-                activity: "Shipment picked up by Delhivery logistics partner",
-                location: "Sahu Ji Papad Manufacturing Facility, Indore",
-                date: dateStr(12)
-            },
-            {
-                activity: "Shiprocket manifest & AWB generated for merchant",
-                location: "Indore, MP",
-                date: dateStr(18)
-            },
-            {
-                activity: "Order details received & verified electronically",
-                location: "Shiprocket System",
-                date: dateStr(24)
-            }
-        ]
     };
 }

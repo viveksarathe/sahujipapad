@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import Order from "../model/order.model.js";
+import { getRazorpayConfig, isRazorpayPaymentId, matchesOrderPayment, razorpayClient } from "../services/razorpay.service.js";
 import Customer from "../model/customer.model.js";
 import Product from "../model/product.model.js";
 
@@ -54,11 +55,49 @@ export const updateOrderStatus = async (req, res) => {
     if (courierNotes !== undefined) update.courierNotes = courierNotes.trim();
     const filter = { _id: id, dispatchStartedAt: null, paymentStatus: "PAID" };
 
-    const order = await Order.findOneAndUpdate(filter, { $set: update }, { new: true })
+    if (status === "CANCELLED") {
+        const current = await Order.findById(id).select("totalAmount");
+        if (!current) return res.status(404).json({ message: "Order not found" });
+        filter.refundedAmount = { $gte: current.totalAmount };
+    }
+    const order = await Order.findOneAndUpdate(filter, { $set: update }, { returnDocument: "after" })
         .populate("user", "fullName email phone");
     if (order) return res.json({ order });
     if (!await Order.exists({ _id: id })) return res.status(404).json({ message: "Order not found" });
-    return res.status(409).json({ message: "Order is unpaid or dispatch is in progress" });
+    return res.status(409).json({ message: status === "CANCELLED"
+        ? "Verify a full refund before cancelling this paid order. A dispatch in progress must also finish."
+        : "Order is unpaid or dispatch is in progress" });
+};
+
+export const syncOrderRefund = async (req, res) => {
+    const { id } = req.params;
+    if (!mongoose.isObjectIdOrHexString(id)) return res.status(400).json({ message: "Invalid order ID" });
+    const order = await Order.findById(id);
+    if (!order) return res.status(404).json({ message: "Order not found" });
+    const config = getRazorpayConfig();
+    if (!config) return res.status(503).json({ message: "Payments are temporarily unavailable" });
+    if (order.paymentStatus !== "PAID" || !isRazorpayPaymentId(order.razorpayPaymentId)) {
+        return res.status(409).json({ message: "No captured payment to verify" });
+    }
+    try {
+        const payment = await razorpayClient(config).payments.fetch(order.razorpayPaymentId);
+        if (payment.id !== order.razorpayPaymentId || !matchesOrderPayment(order, payment, config.mode)) {
+            return res.status(409).json({ message: "Razorpay payment does not match this order" });
+        }
+        if (payment.status !== "refunded" || payment.amount_refunded !== payment.amount ||
+            payment.refund_status !== "full") {
+            return res.status(409).json({ message: "Razorpay has not confirmed a full refund yet" });
+        }
+        const updated = await Order.findOneAndUpdate({
+            _id: id, razorpayPaymentId: payment.id, dispatchStartedAt: null
+        }, { $set: { refundedAmount: payment.amount / 100, refundCheckedAt: new Date() } },
+        { returnDocument: "after" }).populate("user", "fullName email phone");
+        if (!updated) return res.status(409).json({ message: "Dispatch is in progress. Retry after it finishes." });
+        return res.json({ order: updated });
+    } catch (error) {
+        console.error("Refund verification failed", error.name, error.statusCode ?? "");
+        return res.status(502).json({ message: "Could not verify the refund with Razorpay" });
+    }
 };
 
 export const getStats = async (_req, res) => {
@@ -66,8 +105,10 @@ export const getStats = async (_req, res) => {
     const [revenue, totalOrders, completedOrders, pendingOrders, products, lowStockProducts] =
         await Promise.all([
             Order.aggregate([
-                { $match: { paymentStatus: "PAID", status: { $ne: "CANCELLED" } } },
-                { $group: { _id: null, amount: { $sum: "$totalAmount" } } }
+                { $match: { paymentStatus: "PAID" } },
+                { $group: { _id: null, amount: {
+                    $sum: { $subtract: ["$totalAmount", { $ifNull: ["$refundedAmount", 0] }] }
+                } } }
             ]),
             Order.countDocuments(),
             Order.countDocuments({ status: "DELIVERED" }),

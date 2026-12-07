@@ -12,8 +12,9 @@ function OrderDetails({ order, onClose, onChange }) {
   const address = order.shippingAddress ?? {};
   const shipment = order.shiprocket;
   const simulated = shipment?.simulated || shipment?.awbCode?.startsWith("SR-AWB-DEL-");
+  const fullRefund = order.refundedAmount >= order.totalAmount;
   const canDispatch = (!shipment?.orderId || simulated) && order.paymentStatus === "PAID" &&
-    order.paymentMode === "live" && order.paymentVerifiedAt && !order.fulfillmentHold &&
+    order.paymentMode === "live" && order.paymentVerifiedAt && !order.fulfillmentHold && !fullRefund &&
     ["PLACED", "CONFIRMED", "PROCESSING"].includes(order.status);
 
   async function save(action) {
@@ -22,7 +23,9 @@ function OrderDetails({ order, onClose, onChange }) {
     try {
       const response = action === "dispatch"
         ? await axiosInstance.post(`/orders/${order._id}/dispatch-shiprocket`)
-        : await axiosInstance.patch(`/orders/admin/${order._id}/status`, { status, courierNotes: notes });
+        : action === "refund"
+          ? await axiosInstance.post(`/orders/admin/${order._id}/sync-refund`)
+          : await axiosInstance.patch(`/orders/admin/${order._id}/status`, { status, courierNotes: notes });
       setStatus(response.data.order.status);
       onChange(response.data.order);
     } catch (error) {
@@ -72,7 +75,13 @@ function OrderDetails({ order, onClose, onChange }) {
       </section>
       <section className="mb-5 text-sm">
         <h3 className="text-base font-semibold">Razorpay payment</h3>
-        <p>Status {label(order.paymentStatus)}</p>
+        <p>Status {fullRefund ? "Refunded" : label(order.paymentStatus)}</p>
+        {fullRefund && <p>Refund verified in Razorpay · {money(order.refundedAmount)}</p>}
+        {order.paymentStatus === "PAID" && !fullRefund && order.razorpayPaymentId && (
+          <button type="button" className={button} disabled={busy} onClick={() => save("refund")}>
+            Verify refund made in Razorpay
+          </button>
+        )}
         <p className="break-all">Order ID {order.razorpayOrderId || "Unavailable"}</p>
         <p className="break-all">Payment ID {order.razorpayPaymentId || "Unavailable"}</p>
       </section>
@@ -80,7 +89,8 @@ function OrderDetails({ order, onClose, onChange }) {
         <label className="grid gap-1">Order status
           <select className={input} value={status} onChange={event => setStatus(event.target.value)}>
             {(order.paymentStatus !== "PAID" || !orderStatuses.includes(order.status)) && <option disabled value={order.status}>{label(order.status)}</option>}
-            {orderStatuses.filter(() => order.paymentStatus === "PAID")
+            {orderStatuses.filter(value => order.paymentStatus === "PAID" &&
+              (value !== "CANCELLED" || fullRefund || order.status === "CANCELLED"))
               .map(value => <option key={value} value={value}>{label(value)}</option>)}
           </select>
         </label>
@@ -170,7 +180,7 @@ export default function AdminOrders() {
                 <td className={cell}>{order.user?.fullName || order.shippingAddress?.fullName}<br />{order.user?.phone || order.shippingAddress?.phone}</td>
                 <td className={cell}>{order.items.map(item => `${item.quantity} × ${item.name}`).join(", ")}</td>
                 <td className={cell}>{money(order.totalAmount)}</td>
-                <td className={cell}>{label(order.paymentStatus)}</td>
+                <td className={cell}>{order.refundedAmount >= order.totalAmount ? "Refunded" : label(order.paymentStatus)}</td>
                 <td className={cell}>{label(order.status)}</td>
               </tr>)}
               {!result.orders.length && <tr><td className={cell} colSpan="7">No matching orders.</td></tr>}

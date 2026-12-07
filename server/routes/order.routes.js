@@ -1,6 +1,6 @@
 import express from "express";
 import adminMiddleware from "../middleware/admin.middleware.js";
-import { listOrders, updateOrderStatus, getStats } from "../controllers/admin-orders.controllers.js";
+import { listOrders, updateOrderStatus, syncOrderRefund, getStats } from "../controllers/admin-orders.controllers.js";
 import { verifyPayment } from "../controllers/payment.controllers.js";
 import authMiddleware from "../middleware/auth.middleware.js";
 import {
@@ -19,6 +19,7 @@ const orderRoutes = express.Router();
 orderRoutes.get("/delivery/check-serviceability", checkDeliveryServiceability);
 
 // Shiprocket Webhook (Shiprocket sends automated event notifications)
+orderRoutes.post("/delivery/events", handleShiprocketWebhook);
 orderRoutes.post("/shiprocket/webhook", handleShiprocketWebhook);
 
 // POST /orders/create-payment-order
@@ -36,6 +37,7 @@ orderRoutes.get("/", authMiddleware, getUserOrders);
 orderRoutes.get("/admin/all", adminMiddleware, listOrders);
 orderRoutes.get("/admin/stats", adminMiddleware, getStats);
 orderRoutes.patch("/admin/:id/status", adminMiddleware, updateOrderStatus);
+orderRoutes.post("/admin/:id/sync-refund", adminMiddleware, syncOrderRefund);
 
 // GET /orders/:id/track - Real-time Shiprocket shipment tracking
 orderRoutes.get("/:id/track", authMiddleware, getOrderTracking);

@@ -170,6 +170,9 @@ const Checkout = () => {
           name: "Sahu Ji Papad",
           description: `Order #${order._id.slice(-6)}`,
           order_id: razorpayOrderId,
+          ...(order.reservationExpiresAt && {
+            timeout: Math.max(1, Math.floor((Date.parse(order.reservationExpiresAt) - Date.now()) / 1000))
+          }),
           prefill: { name: shippingDetails.fullName.trim(), contact: shippingDetails.phone.trim() },
           theme: { color: "#173B24" },
           handler: (paymentResponse) => completeVerification(paymentResponse),

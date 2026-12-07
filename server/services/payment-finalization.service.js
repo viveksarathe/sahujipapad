@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import Customer from "../model/customer.model.js";
 import Order from "../model/order.model.js";
 import Product from "../model/product.model.js";
+import { productQuantities } from "./stock-reservations.service.js";
 import { matchesOrderPayment } from "./razorpay.service.js";
 
 export function finalizeCapturedPayment(orderId, payment, mode) {
@@ -21,18 +22,17 @@ export function finalizeCapturedPayment(orderId, payment, mode) {
             return order;
         }
 
-        const quantities = new Map();
-        for (const item of order.items) {
-            const id = item.product.toString();
-            quantities.set(id, (quantities.get(id) ?? 0) + item.quantity);
+        const reserved = order.reservationStatus === "HELD";
+        const quantities = new Map(productQuantities(order.items));
+        let canFulfill = reserved;
+        if (!reserved) {
+            const products = await Product.find({
+                _id: { $in: [...quantities.keys()] }, archivedAt: null
+            }).select("stock").session(session);
+            canFulfill = quantities.size > 0 && products.length === quantities.size &&
+                products.every(product => product.stock >= quantities.get(product.id));
         }
-
-        const products = await Product.find({
-            _id: { $in: [...quantities.keys()] },
-            archivedAt: null
-        }).select("stock").session(session);
-        const canFulfill = quantities.size > 0 && products.length === quantities.size &&
-            products.every(product => product.stock >= quantities.get(product.id));
+        if (reserved) order.reservationStatus = "CONSUMED";
 
         order.paymentStatus = "PAID";
         order.razorpayPaymentId = payment.id;
@@ -43,11 +43,10 @@ export function finalizeCapturedPayment(orderId, payment, mode) {
         // Write the order inside the same transaction as inventory and cart.
         await order.save({ session });
 
-        if (canFulfill) {
-            for (const product of products) {
-                const quantity = quantities.get(product.id);
+        if (canFulfill && !reserved) {
+            for (const [id, quantity] of quantities) {
                 const result = await Product.updateOne({
-                    _id: product._id, archivedAt: null, stock: { $gte: quantity }
+                    _id: id, archivedAt: null, stock: { $gte: quantity }
                 }, { $inc: { stock: -quantity } }, { session });
                 if (result.matchedCount !== 1) throw new Error("Order inventory changed during confirmation");
             }

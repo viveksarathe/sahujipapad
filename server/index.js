@@ -1,3 +1,4 @@
+import { startReservationCleanup } from "./services/stock-reservations.service.js";
 import express from 'express';
 import mongoose from 'mongoose';
 import dotenv from 'dotenv';
@@ -61,7 +62,8 @@ app.use(cookieParser());
 const port = process.env.PORT || 1001;
 
 mongoose.connect(process.env.dbUrl).then(()=>{
-    console.log("db connected")
+    console.log("db connected");
+    startReservationCleanup();
 }).catch((error)=>{
     console.log(error)
 })
