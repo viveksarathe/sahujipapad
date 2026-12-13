@@ -6,13 +6,12 @@
   "author": "",
   "type": "module",
   "main": "index.js",
-  
-"scripts": {
-  "start": "node index.js",
-  "dev": "nodemon index.js",
-  "test": "echo \"Error: no test specified\" && exit 1",
-  "test:runner": "node test_plan_runner.js"
-},
+  "scripts": {
+    "start": "node index.js",
+    "dev": "nodemon index.js",
+    "test": "node --test test/*.test.js",
+    "test:runner": "node test_plan_runner.js"
+  },
   "dependencies": {
     "bcrypt": "^6.0.0",
     "cloudinary": "^1.41.3",
@@ -27,5 +26,9 @@
     "multer-storage-cloudinary": "^4.0.0",
     "nodemon": "^3.1.14",
     "razorpay": "^2.9.8"
+  },
+  "devDependencies": {
+    "mongodb-memory-server-core": "^10.4.3",
+    "nock": "^14.0.17"
   }
 }

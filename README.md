@@ -45,3 +45,9 @@ Open [the local storefront](http://localhost:5173). To try the admin dashboard, 
 4. A MongoDB transaction updates the order, stock, and purchased cart lines together. Retried confirmations avoid applying stock changes twice.
 
 See [payment verification and webhook recovery](https://github.com/KillerMeritus/sahujipapad/pull/2) and [delivery fees in checkout](https://github.com/KillerMeritus/sahujipapad/pull/3) for implementation details and verification notes.
+
+## Payment regression tests
+
+From `server`, run `npm ci` and `npm test`. The suite uses a temporary local MongoDB replica set and mocked Razorpay responses. The first run may download a MongoDB binary. No Razorpay account or database credentials are needed.
+
+It verifies that a signed capture completes an order without a browser callback, replay leaves inventory and the cart unchanged, and a captured payment with the wrong amount or currency leaves the order pending. These checks run on pull requests that touch the server.
