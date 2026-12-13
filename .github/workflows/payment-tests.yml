@@ -1,0 +1,52 @@
+name: Payment regression tests
+
+on:
+  pull_request:
+    paths:
+      - "server/**"
+      - ".github/workflows/payment-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "server/**"
+      - ".github/workflows/payment-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  payment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - name: Start MongoDB replica set
+        run: |
+          docker run --rm -d --name payment-test-mongo -p 127.0.0.1:27017:27017 mongo:7.0.24 --replSet rs0 --bind_ip_all
+          for attempt in {1..30}; do
+            if docker exec payment-test-mongo mongosh --quiet --eval 'db.adminCommand({ping: 1}).ok' >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          docker exec payment-test-mongo mongosh --quiet --eval 'rs.initiate({_id: "rs0", members: [{_id: 0, host: "127.0.0.1:27017"}]})'
+          for attempt in {1..30}; do
+            if docker exec payment-test-mongo mongosh --quiet --eval 'quit(db.hello().isWritablePrimary ? 0 : 1)' >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs payment-test-mongo
+          exit 1
+      - run: npm test
+        env:
+          PAYMENT_TEST_USE_CI_MONGO: "1"

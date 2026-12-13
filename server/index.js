@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import express from 'express';
 import mongoose from 'mongoose';
 import dotenv from 'dotenv';
@@ -60,13 +61,6 @@ app.use(cookieParser());
 
 const port = process.env.PORT || 1001;
 
-mongoose.connect(process.env.dbUrl).then(()=>{
-    console.log("db connected")
-}).catch((error)=>{
-    console.log(error)
-})
-
-
 app.get('/',(req,res)=>{
     res.send("server is ok")
 })
@@ -79,6 +73,16 @@ app.use('/orders',orderRoutes)
 
 
 
-app.listen(port,()=>{
-    console.log("app woking")
-})
+export default app;
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+    mongoose.connect(process.env.dbUrl).then(()=>{
+        console.log("db connected")
+    }).catch((error)=>{
+        console.log(error)
+    })
+
+    app.listen(port,()=>{
+        console.log("app woking")
+    })
+}
