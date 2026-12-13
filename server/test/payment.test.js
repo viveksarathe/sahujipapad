@@ -22,10 +22,14 @@ before(async () => {
     process.env.RAZORPAY_KEY_SECRET = "local-test-api-key";
     process.env.RAZORPAY_WEBHOOK_SECRET = webhookSecret;
 
-    replicaSet = await MongoMemoryReplSet.create({
-        replSet: { count: 1, args: ["--nounixsocket", "--setParameter", "diagnosticDataCollectionEnabled=false"] }
-    });
-    await mongoose.connect(replicaSet.getUri());
+    let mongoUri = "mongodb://127.0.0.1:27017/sahujipapad_payment_tests?replicaSet=rs0";
+    if (process.env.PAYMENT_TEST_USE_CI_MONGO !== "1") {
+        replicaSet = await MongoMemoryReplSet.create({
+            replSet: { count: 1, args: ["--nounixsocket", "--setParameter", "diagnosticDataCollectionEnabled=false"] }
+        });
+        mongoUri = replicaSet.getUri();
+    }
+    await mongoose.connect(mongoUri);
     await Promise.all([Customer.init(), Order.init(), Product.init()]);
 
     server = app.listen(0, "127.0.0.1");
